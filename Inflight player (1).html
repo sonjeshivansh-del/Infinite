@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Inflight player</title>
+<style>
+:root{color-scheme:light;--bg:#e8eef5;--panel:#fff;--ink:#132440;--line:#b9c7da;--accent:#1d5fd1;--on:#fff}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1b30;--panel:#1a2a47;--ink:#e6eefb;--line:#3a4f75;--accent:#ffc857;--on:#132440}}
+*{box-sizing:border-box}
+body{margin:0;padding:20px;background:var(--bg);color:var(--ink);font:16px/1.5 "Trebuchet MS",system-ui,sans-serif}
+main{max-width:720px;margin:auto}
+h1{margin:0 0 4px}
+.screen{background:var(--panel);border:2px solid var(--line);border-radius:80px 80px 16px 16px;padding:48px 16px 16px;margin:16px 0}
+video{width:100%;max-height:55vh;background:#000;border-radius:8px}
+button,label{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:10px 14px}
+label{display:inline-block;background:var(--accent);color:var(--on);border-color:var(--accent)}
+input{position:absolute;opacity:0;width:1px;height:1px}
+input:focus-visible+label,button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+ul{list-style:none;padding:0}
+li button{width:100%;text-align:left;margin-bottom:6px;overflow-wrap:anywhere}
+li button[aria-current=true]{border:2px solid var(--accent);font-weight:bold}
+:root{padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+body{padding:16px;-webkit-text-size-adjust:100%}
+.screen{border-radius:48px 48px 16px 16px;padding:32px 12px 12px}
+button,label{min-height:48px;touch-action:manipulation}
+label{display:block;text-align:center}
+#prev,#next,#shuf{width:32%;padding:8px 2px}
+:root[data-theme=light]{color-scheme:light;--bg:#e8eef5;--panel:#fff;--ink:#132440;--line:#b9c7da;--accent:#1d5fd1;--on:#fff}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0f1b30;--panel:#1a2a47;--ink:#e6eefb;--line:#3a4f75;--accent:#ffc857;--on:#132440}
+li{display:flex;gap:6px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;margin-bottom:6px}
+li::-webkit-scrollbar{display:none}
+li button{margin:0;scroll-snap-align:start}
+li button.pick{flex:0 0 100%}
+li button.del{flex:0 0 72px;width:72px;text-align:center;background:#c62828;border-color:#c62828;color:#fff;font-size:22px;scroll-snap-align:end}
+</style>
+</head>
+<body>
+<main>
+<h1>Inflight player</h1>
+<p>Plays movies and songs saved on this device. Files are saved in this browser, not uploaded. Swipe a title left to delete it.</p>
+<input type="file" id="pick" accept="video/*,audio/*" multiple>
+<label for="pick">Add movies and songs</label>
+<div class="screen">
+<video id="v" controls playsinline></video>
+<p id="now" aria-live="polite">Add a file to start watching or listening.</p>
+<button id="prev">Previous</button> <button id="next">Next</button> <button id="shuf" aria-pressed="false">Shuffle off</button>
+</div>
+<ul id="list"></ul>
+</main>
+<script>
+const $=id=>document.getElementById(id),v=$('v');
+let files=[],cur=-1,shuffle=false,url;
+function play(i,auto=true){
+  if(!files.length)return;
+  cur=(i+files.length)%files.length;
+  if(url)URL.revokeObjectURL(url);
+  url=URL.createObjectURL(files[cur]);
+  v.src=url;
+  if(auto)v.play().catch(()=>{});
+  $('now').textContent=files[cur].name;
+  [...$('list').querySelectorAll('.pick')].forEach((b,n)=>b.setAttribute('aria-current',n===cur));
+}
+function step(d){
+  if(shuffle&&files.length>1){let n;do{n=Math.floor(Math.random()*files.length)}while(n===cur);play(n)}
+  else play(cur+d);
+}
+function remove(li){
+  const i=[...$('list').children].indexOf(li);
+  files.splice(i,1);li.remove();
+  if(li.dataset.id)try{store().delete(+li.dataset.id)}catch(e){}
+  if(i<cur)cur--;
+  else if(i===cur){
+    cur=-1;v.pause();v.removeAttribute('src');v.load();URL.revokeObjectURL(url);url=null;
+    $('now').textContent=files.length?'Tap a file to play it.':'Add a file to start watching or listening.';
+  }
+}
+let db;
+const store=()=>db.transaction('files','readwrite').objectStore('files');
+const fail=()=>{$('now').textContent='Couldn’t save on this device. The file will be gone if you close the page.'};
+function addRow(f,id){
+  files.push(f);
+  const li=document.createElement('li'),b=document.createElement('button'),d=document.createElement('button');
+  if(id!==undefined)li.dataset.id=id;
+  b.className='pick';b.textContent=f.name;b.onclick=()=>play([...$('list').children].indexOf(li));
+  d.className='del';d.textContent='🗑️';d.setAttribute('aria-label','Delete '+f.name);d.onclick=()=>remove(li);
+  li.append(b,d);$('list').append(li);
+  return li;
+}
+function save(f,li){
+  try{
+    const t=db.transaction('files','readwrite'),r=t.objectStore('files').add(f);
+    t.oncomplete=()=>{li.dataset.id=r.result;if(!li.isConnected)store().delete(r.result)};
+    t.onabort=fail;
+  }catch(e){fail()}
+}
+$('pick').onchange=e=>{
+  const first=files.length;
+  for(const f of e.target.files)save(f,addRow(f));
+  if(cur<0&&files.length)play(first);
+  e.target.value='';
+  navigator.storage?.persist?.();
+};
+function remember(){
+  const li=$('list').children[cur];
+  try{localStorage.setItem('spot',JSON.stringify({id:li?.dataset.id,t:v.currentTime,shuffle}))}catch(e){}
+}
+v.ontimeupdate=()=>{if(v.currentTime>0)remember()};
+function restore(){
+  let spot={};
+  try{spot=JSON.parse(localStorage.getItem('spot'))||{}}catch(e){}
+  if(spot.shuffle)$('shuf').click();
+  const r=store().openCursor();
+  r.onsuccess=()=>{
+    const c=r.result;
+    if(c){addRow(c.value,c.key);c.continue();return}
+    const i=[...$('list').children].findIndex(li=>li.dataset.id===String(spot.id));
+    if(i>=0&&cur<0){v.addEventListener('loadedmetadata',()=>{v.currentTime=spot.t||0},{once:true});play(i,false)}
+  };
+}
+try{
+  const open=indexedDB.open('player',1);
+  open.onupgradeneeded=()=>open.result.createObjectStore('files',{autoIncrement:true});
+  open.onsuccess=()=>{db=open.result;restore()};
+  open.onerror=fail;
+}catch(e){fail()}
+$('prev').onclick=()=>step(-1);
+$('next').onclick=()=>step(1);
+$('shuf').onclick=e=>{shuffle=!shuffle;e.target.textContent='Shuffle '+(shuffle?'on':'off');e.target.setAttribute('aria-pressed',shuffle)};
+v.onended=()=>step(1);
+v.onerror=()=>{if(cur>=0)$('now').textContent='This browser can’t play '+files[cur].name+'. Try an MP4 or MP3 version.'};
+</script>
+</body>
+</html>
